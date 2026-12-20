@@ -11,6 +11,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
+import de.belegblitz.ui.detail.BescheidAnsichtScreen
+import de.belegblitz.ui.detail.BescheidBearbeitenScreen
+import de.belegblitz.ui.detail.RechnungBearbeitenScreen
 import de.belegblitz.ui.detail.InvoiceDetailScreen
 import de.belegblitz.ui.erfassung.BelegArt
 import de.belegblitz.ui.erfassung.BescheidPruefenScreen
@@ -25,6 +28,7 @@ import androidx.navigation.compose.rememberNavController
 import de.belegblitz.AppContainer
 import de.belegblitz.domain.Kasse
 import de.belegblitz.domain.RechnungsFilter
+import de.belegblitz.domain.Reiter
 import de.belegblitz.domain.StatusGruppe
 import de.belegblitz.ui.list.InvoiceListScreen
 import de.belegblitz.ui.auswertung.SucheScreen
@@ -42,6 +46,13 @@ object Routes {
     const val BESCHEID = "bescheid"
     const val DETAIL = "rechnung/{id}"
     const val BESCHEIDE = "bescheide"
+
+    /** Issue #16: Bearbeiten-Bildschirme. */
+    const val RECHNUNG_BEARBEITEN = "rechnung/{id}/bearbeiten"
+    const val BESCHEID_BEARBEITEN = "bescheid/{id}/bearbeiten"
+
+    /** SR-70a2f4475fe0: Bescheid-Ansicht. */
+    const val BESCHEID_ANSICHT = "bescheid/{id}"
 
     /** SR-75f859f5adc5: gefilterte Rechnungsliste (jahr 0 = alle Jahre). */
     const val GEFILTERT = "rechnungen/{kasse}/{gruppe}/{jahr}"
@@ -66,7 +77,12 @@ fun AppNavigation(container: AppContainer) {
             nav.navigate(Routes.ERFASSUNG) { launchSingleTop = true; popUpTo(Routes.LISTE) }
         }
     }
-    fun zuBescheiden() = nav.navigate(Routes.BESCHEIDE) { launchSingleTop = true; popUpTo(Routes.LISTE) }
+    // SR-1571303342c4 Kriterium 3: Hauptziele stapeln sich nicht, Zurück führt zur Rechnungsliste
+    fun zuReiter(reiter: Reiter) {
+        if (reiter == Reiter.RECHNUNGEN) nav.popBackStack(Routes.LISTE, false)
+        else nav.navigate(reiter.route) { launchSingleTop = true; popUpTo(Routes.LISTE) }
+    }
+    fun zuEinstellungen() = nav.navigate(Routes.EINSTELLUNGEN) { launchSingleTop = true }
     // Kurze eigene Übergänge, sonst hakt die vorhersagende Zurück-Geste
     NavHost(
         navController = nav,
@@ -81,12 +97,10 @@ fun AppNavigation(container: AppContainer) {
         composable(Routes.LISTE) {
             InvoiceListScreen(
                 container,
-                onSettings = { nav.navigate(Routes.EINSTELLUNGEN) },
-                onUebersicht = { nav.navigate(Routes.UEBERSICHT) },
-                onSuche = { nav.navigate(Routes.SUCHE) },
+                onSettings = { zuEinstellungen() },
                 onNeu = { nav.navigate(Routes.ERFASSUNG) },
                 onOeffnen = { nav.navigate("rechnung/$it") },
-                onBescheide = { zuBescheiden() },
+                onReiter = { zuReiter(it) },
             )
         }
         composable(Routes.GEFILTERT, arguments = listOf(navArgument("jahr") { type = NavType.IntType })) {
@@ -98,18 +112,34 @@ fun AppNavigation(container: AppContainer) {
             )
             InvoiceListScreen(
                 container,
-                onSettings = { nav.navigate(Routes.EINSTELLUNGEN) },
-                onUebersicht = { nav.navigate(Routes.UEBERSICHT) },
-                onSuche = { nav.navigate(Routes.SUCHE) },
+                onSettings = { zuEinstellungen() },
                 onNeu = { nav.navigate(Routes.ERFASSUNG) },
                 onOeffnen = { id -> nav.navigate("rechnung/$id") },
-                onBescheide = { zuBescheiden() },
+                onReiter = { zuReiter(it) },
                 filter = filter,
                 onFilterEntfernen = { nav.popBackStack(Routes.LISTE, false) },
             )
         }
         composable(Routes.BESCHEIDE) {
-            BescheideScreen(container, onRechnungen = { nav.popBackStack(Routes.LISTE, false) })
+            BescheideScreen(
+                container, onReiter = { zuReiter(it) }, onSettings = { zuEinstellungen() },
+                onOeffnen = { nav.navigate("bescheid/$it") },
+            )
+        }
+        composable(Routes.BESCHEID_ANSICHT, arguments = listOf(navArgument("id") { type = NavType.LongType })) {
+            BescheidAnsichtScreen(
+                container, it.arguments?.getLong("id") ?: 0L,
+                onBack = { nav.popBackStack() }, onRechnung = { id -> nav.navigate("rechnung/$id") },
+                onBearbeiten = { nav.navigate("bescheid/$it/bearbeiten") },
+                // Issue #16: nach dem Löschen zurück zur Bescheid-Liste
+                onGeloescht = { if (!nav.popBackStack(Routes.BESCHEIDE, false)) nav.popBackStack() },
+            )
+        }
+        composable(Routes.BESCHEID_BEARBEITEN, arguments = listOf(navArgument("id") { type = NavType.LongType })) {
+            BescheidBearbeitenScreen(container, it.arguments?.getLong("id") ?: 0L, onFertig = { nav.popBackStack() })
+        }
+        composable(Routes.RECHNUNG_BEARBEITEN, arguments = listOf(navArgument("id") { type = NavType.LongType })) {
+            RechnungBearbeitenScreen(container, it.arguments?.getLong("id") ?: 0L, onFertig = { nav.popBackStack() })
         }
         composable(Routes.ERFASSUNG) {
             ErfassungScreen(
@@ -139,17 +169,25 @@ fun AppNavigation(container: AppContainer) {
             )
         }
         composable(Routes.DETAIL, arguments = listOf(navArgument("id") { type = NavType.LongType })) {
-            InvoiceDetailScreen(container, it.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() })
+            InvoiceDetailScreen(
+                container, it.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() },
+                onBearbeiten = { id -> nav.navigate("rechnung/$id/bearbeiten") },
+                // Issue #16: nach dem Löschen zurück zur Rechnungsliste
+                onGeloescht = { nav.popBackStack(Routes.LISTE, false) },
+            )
         }
         composable(Routes.UEBERSICHT) {
             UebersichtScreen(
                 container,
-                onBack = { nav.popBackStack() },
+                onReiter = { zuReiter(it) }, onSettings = { zuEinstellungen() },
                 onZeile = { kasse, jahr, gruppe -> nav.navigate("rechnungen/${kasse.name}/${gruppe.name}/${jahr ?: 0}") },
             )
         }
         composable(Routes.SUCHE) {
-            SucheScreen(container, onBack = { nav.popBackStack() }, onOeffnen = { nav.navigate("rechnung/$it") })
+            SucheScreen(
+                container, onReiter = { zuReiter(it) }, onSettings = { zuEinstellungen() },
+                onOeffnen = { nav.navigate("rechnung/$it") },
+            )
         }
         composable(Routes.EINSTELLUNGEN) {
             val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
